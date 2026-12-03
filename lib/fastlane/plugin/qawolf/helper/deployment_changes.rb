@@ -16,6 +16,8 @@ module Fastlane
       MINIMUM_NODE_VERSION = "24.14.1"
       TIMEOUT_SECONDS = 3 * 60
       NODE_CHECK_TIMEOUT_SECONDS = 30
+      MAX_OUTPUT_BYTES = 1024 * 1024
+      LOGGED_STDERR_BYTES = 4 * 1024
 
       # The `changes` to add to the deployment report, or nil to report it
       # without them. Invalid options fail the lane; anything that goes wrong
@@ -126,11 +128,12 @@ module Fastlane
 
       def self.changes_of(result)
         if result[:outcome] == :timed_out
+          log_stderr(tail(result[:stderr].to_s, LOGGED_STDERR_BYTES))
           UI.important("🐺 Collecting the deployment's changes took longer than #{TIMEOUT_SECONDS / 60} minutes and was stopped, so it is reported without them.")
           return nil
         end
 
-        result[:stderr].to_s.each_line { |line| UI.message(line.chomp) unless line.strip.empty? }
+        log_stderr(result[:stderr])
 
         if result[:outcome] != :exited || result[:exit_code] != 0
           UI.important("🐺 Collecting the deployment's changes failed (#{failure_of(result)}), so it is reported without them.")
@@ -144,6 +147,17 @@ module Fastlane
         end
 
         return changes_in(collected)
+      end
+
+      def self.log_stderr(stderr)
+        stderr.to_s.each_line { |line| UI.message(line.chomp) unless line.strip.empty? }
+      end
+
+      # The last `bytes` of `text`, without a broken character at the start.
+      def self.tail(text, bytes)
+        return text if text.bytesize <= bytes
+
+        return text.byteslice(-bytes, bytes).scrub("")
       end
 
       def self.changes_in(collected)
@@ -185,9 +199,10 @@ module Fastlane
       end
 
       # Runs `command` without a shell, so nothing is echoed to the log, and
-      # stops it with its child processes after `timeout_seconds`. Answers
-      # `{ outcome: :exited, exit_code:, stdout:, stderr: }`, or an `outcome`
-      # of `:timed_out` or `:not_started`.
+      # stops it with its child processes after `timeout_seconds`, or when the
+      # lane is interrupted. Answers `{ outcome: :exited, exit_code:, stdout:,
+      # stderr: }`, `{ outcome: :timed_out, stderr: }` or `{ outcome:
+      # :not_started }`. Each output keeps its last MAX_OUTPUT_BYTES.
       def self.run_command(env, command, timeout_seconds)
         spawn_options = Gem.win_platform? ? {} : { pgroup: true }
         Open3.popen3(env, *command, spawn_options) do |stdin, stdout, stderr, wait_thread|
@@ -197,7 +212,7 @@ module Fastlane
 
           if wait_thread.join(timeout_seconds).nil?
             stop(wait_thread)
-            return { outcome: :timed_out }
+            return { outcome: :timed_out, stderr: output_of(stderr_reader) }
           end
 
           return {
@@ -206,6 +221,9 @@ module Fastlane
             stdout: output_of(stdout_reader),
             stderr: output_of(stderr_reader)
           }
+        ensure
+          # A signal such as a CI cancel reaches the plugin, not the command's group.
+          stop(wait_thread) if wait_thread.alive?
         end
       rescue SystemCallError
         return { outcome: :not_started }
@@ -215,7 +233,13 @@ module Fastlane
       def self.reader(io)
         Thread.new do
           Thread.current.report_on_exception = false
-          io.read
+          kept = String.new(encoding: Encoding::BINARY)
+          loop do
+            kept << io.readpartial(64 * 1024)
+            kept = kept.byteslice(-MAX_OUTPUT_BYTES, MAX_OUTPUT_BYTES) if kept.bytesize > MAX_OUTPUT_BYTES
+          end
+        rescue IOError
+          kept.force_encoding(Encoding::UTF_8).scrub("")
         end
       end
 

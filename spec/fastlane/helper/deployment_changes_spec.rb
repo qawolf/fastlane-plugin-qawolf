@@ -1,3 +1,6 @@
+require 'timeout'
+require 'tmpdir'
+
 describe Fastlane::Helper::DeploymentChanges do
   let(:params) { { changes: "since-last-deploy", qawolf_api_key: "qawolf_secret_key", github_token: "github_secret_token" } }
   let(:report) { { environment: "Staging", service: "ios", repository: "my-org/my-app", workspace_id: "workspace_id" } }
@@ -155,11 +158,21 @@ describe Fastlane::Helper::DeploymentChanges do
     end
 
     context "when the command times out" do
-      let(:sdk_result) { { outcome: :timed_out } }
+      let(:sdk_result) { { outcome: :timed_out, stderr: "#{'x' * 10_000}\nReading pull request 42\n" } }
 
       it "warns" do
         collect
         expect(Fastlane::UI).to have_received(:important).with(/longer than 3 minutes/)
+      end
+
+      it "shows the end of the command's log" do
+        collect
+        expect(Fastlane::UI).to have_received(:message).with("Reading pull request 42")
+      end
+
+      it "doesn't show more than the end of it" do
+        collect
+        expect(Fastlane::UI).not_to have_received(:message).with("x" * 10_000)
       end
     end
 
@@ -245,8 +258,60 @@ describe Fastlane::Helper::DeploymentChanges do
 
     it "stops a command that outlasts the timeout" do
       started = Time.now
-      result = described_class.run_command({}, ruby("sleep 30"), 0.5)
-      expect([result, Time.now - started < 10]).to eq([{ outcome: :timed_out }, true])
+      result = described_class.run_command({}, ruby("$stderr.puts('waiting'); $stderr.flush; sleep 30"), 1)
+      expect([result, Time.now - started < 10]).to eq([{ outcome: :timed_out, stderr: "waiting\n" }, true])
+    end
+
+    it "keeps only the end of a large output" do
+      result = described_class.run_command({}, ruby("$stdout.write('x' * 2_000_000 + 'end')"), 10)
+      expect([result[:stdout].bytesize, result[:stdout].end_with?("xend")]).to eq([described_class::MAX_OUTPUT_BYTES, true])
+    end
+
+    context "with a command that starts its own child process" do
+      def with_child(pid_file)
+        ruby("pid = spawn(#{RbConfig.ruby.dump}, '-e', 'sleep 30'); File.write(#{pid_file.dump}, pid.to_s); Process.wait(pid)")
+      end
+
+      def child_pid(pid_file)
+        Timeout.timeout(10) { sleep(0.05) until File.size?(pid_file) }
+        File.read(pid_file).to_i
+      end
+
+      def stopped?(pid)
+        Timeout.timeout(10) do
+          loop do
+            Process.kill(0, pid)
+            sleep(0.05)
+          end
+        end
+      rescue Errno::ESRCH
+        true
+      end
+
+      # Interrupts the lane while the command runs, as a CI cancel does.
+      def interrupt(pid_file)
+        thread = Thread.new { described_class.run_command({}, with_child(pid_file), 60) }
+        pid = child_pid(pid_file)
+        started = Time.now
+        thread.raise(Interrupt)
+        raised = begin
+          thread.join
+          nil
+        rescue Interrupt => e
+          e.class
+        end
+        { raised: raised, child_stopped: stopped?(pid), quickly: Time.now - started < 10 }
+      end
+
+      it "stops the child process on a timeout" do
+        pid_file = File.join(Dir.mktmpdir, "child.pid")
+        described_class.run_command({}, with_child(pid_file), 1)
+        expect(stopped?(child_pid(pid_file))).to be(true)
+      end
+
+      it "stops the child process when the lane is interrupted, and lets the interruption through" do
+        expect(interrupt(File.join(Dir.mktmpdir, "child.pid"))).to eq(raised: Interrupt, child_stopped: true, quickly: true)
+      end
     end
 
     it "reports a command that can't start" do
