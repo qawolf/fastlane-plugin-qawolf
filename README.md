@@ -239,7 +239,7 @@ Use `upload_build_to_qawolf` instead; see [Moving from `upload_to_qawolf`](#movi
 | `merge_request_number` | no | The GitLab merge request number. Requires `repository`. |
 | `variables` | no | Key-value pairs exposed as `process.env` in the runs this deployment requests. |
 | `changes` | no | `none` (default), `since-last-deploy` or `pull-request`. Sends what the deployment changed; see [Sending a deployment's changes](#sending-a-deployments-changes). |
-| `github_token` | no | With `changes`, a GitHub token that can read the repository's pull requests. Only sent to GitHub. Also read from `GITHUB_TOKEN`. |
+| `github_token` | no | With `changes`, a GitHub token that can read the repository's pull requests. Only sent to GitHub. Also read from `GITHUB_TOKEN`; see [Sending a deployment's changes](#sending-a-deployments-changes). |
 | `pull_request_title` | no | With `changes: "pull-request"`, the pull request's title, for when it can't be read from GitHub. |
 | `pull_request_description` | no | With `changes: "pull-request"`, the pull request's description. |
 | `pull_request_base` | no | With `changes: "pull-request"`, the commit or branch the pull request merges into, e.g. `origin/main`, to read its changed files from git. |
@@ -395,13 +395,33 @@ which the plugin runs with `npx`. That needs:
   the lane.
 - For `since-last-deploy`, the **full git history** in the checkout, e.g.
   `fetch-depth: 0` with `actions/checkout`. A shallow clone sends no commits,
-  and QA Wolf shows that history was missing.
+  and QA Wolf shows that history was missing. On github.com, a GitHub token
+  also adds the titles and descriptions of the pull requests behind the
+  commits.
 - For `pull-request`, a pull request number. On a repository hosted on
-  github.com, a `GITHUB_TOKEN` (or `github_token`) that can read pull requests
-  is enough: the title, description and changed files are read from GitHub.
-  Elsewhere, pass `pull_request_title` and, with the full history,
-  `pull_request_base` so the changed files are read from git. On Azure
-  Pipelines the CI SDK reads `SYSTEM_ACCESSTOKEN` instead of `GITHUB_TOKEN`.
+  github.com, a GitHub token that can read pull requests is enough: the
+  title, description and changed files are read from GitHub. Elsewhere, pass
+  `pull_request_title` and, with the full history, `pull_request_base` so the
+  changed files are read from git.
+
+The GitHub token is read from `github_token` or the `GITHUB_TOKEN` environment
+variable. On GitHub Actions, the job only has `GITHUB_TOKEN` when the workflow
+passes it, and the token needs to read pull requests:
+
+```yaml
+permissions:
+  contents: read
+  pull-requests: read
+# ...
+    steps:
+      - run: bundle exec fastlane deploy
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+```
+
+On Azure Pipelines, the CI SDK looks up pull requests with
+`SYSTEM_ACCESSTOKEN` instead, which the step has to map:
+`env: SYSTEM_ACCESSTOKEN: $(System.AccessToken)`.
 
 Your QA Wolf API key and the GitHub token reach the CI SDK only through
 environment variables, never as arguments, and the token is only sent to
@@ -411,8 +431,9 @@ and descriptions before they are sent.
 **Collecting changes never fails the lane.** When Node.js is missing or too
 old, the command fails or takes longer than 3 minutes, or there is nothing to
 collect, the plugin logs a warning and reports the deployment without changes,
-as a lane without `changes` does. If QA Wolf refuses a report because of its
-changes, the plugin sends it again without them.
+as a lane without `changes` does. After a timeout, the end of the command's
+log is shown. If QA Wolf refuses a report because of its changes, the plugin
+sends it again without them; any other refusal fails the lane as before.
 
 Where the pull request comes from on each CI system:
 
@@ -423,6 +444,9 @@ Where the pull request comes from on each CI system:
 | Jenkins (multibranch) | `CHANGE_ID` | `origin/` + `CHANGE_TARGET` | `CHANGE_TITLE` |
 | Bitrise | `BITRISE_PULL_REQUEST` | `origin/` + `BITRISEIO_GIT_BRANCH_DEST` | |
 | CircleCI | the last part of `CIRCLE_PULL_REQUEST` | | |
+
+A Jenkins multibranch checkout may not have `origin/<CHANGE_TARGET>`; fetch
+it first, e.g. `git fetch origin "+refs/heads/${CHANGE_TARGET}:refs/remotes/origin/${CHANGE_TARGET}"`.
 
 ## Injecting instrumentation into an iOS IPA
 
