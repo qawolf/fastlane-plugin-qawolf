@@ -1,6 +1,6 @@
 describe Fastlane::Helper::DeploymentChanges do
   let(:params) { { changes: "since-last-deploy", qawolf_api_key: "qawolf_secret_key", github_token: "github_secret_token" } }
-  let(:report) { { status: "success", environment: "Staging", service: "ios", repository: "my-org/my-app", workspace_id: "workspace_id" } }
+  let(:report) { { environment: "Staging", service: "ios", repository: "my-org/my-app", workspace_id: "workspace_id" } }
   let(:node_result) { exited("v24.14.1\n") }
   let(:collected) { { "outcome" => "collected", "changes" => changes, "coverage" => {} } }
   let(:sdk_result) { exited("#{collected.to_json}\n") }
@@ -98,24 +98,17 @@ describe Fastlane::Helper::DeploymentChanges do
       expect(described_class).not_to have_received(:run_command).with(anything, include(/secret/), anything)
     end
 
-    it "never logs a secret" do
-      collect
-      expect(Fastlane::UI).not_to have_received(:message).with(/secret/)
+    [:message, :important, :success].each do |level|
+      it "never logs a secret with UI.#{level}" do
+        collect
+        expect(Fastlane::UI).not_to have_received(level).with(/secret/)
+      end
     end
 
     it "shows the command's log" do
       allow(described_class).to receive(:run_command).and_return(node_result, exited(collected.to_json, stderr: "Read 3 commits\n"))
       collect
       expect(Fastlane::UI).to have_received(:message).with("Read 3 commits")
-    end
-
-    it "collects for a `pending` report" do
-      expect(collect({}, { status: "pending" })).to eq(changes)
-    end
-
-    it "runs nothing for a `failure` report" do
-      collect({}, { status: "failure" })
-      expect(described_class).not_to have_received(:run_command)
     end
 
     context "with `pull-request` and no pull request number" do

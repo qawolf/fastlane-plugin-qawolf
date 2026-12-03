@@ -411,8 +411,7 @@ and descriptions before they are sent.
 **Collecting changes never fails the lane.** When Node.js is missing or too
 old, the command fails or takes longer than 3 minutes, or there is nothing to
 collect, the plugin logs a warning and reports the deployment without changes,
-as a lane without `changes` does. Only `pending` and `success` reports send
-changes. If QA Wolf refuses a report because of its
+as a lane without `changes` does. If QA Wolf refuses a report because of its
 changes, the plugin sends it again without them.
 
 Where the pull request comes from on each CI system:

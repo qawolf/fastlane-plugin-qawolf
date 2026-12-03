@@ -2,6 +2,7 @@ require 'fastlane_core/configuration/config_item'
 require 'fastlane_core/ui/ui'
 require 'json'
 require 'open3'
+require_relative 'qawolf_helper'
 
 module Fastlane
   UI = FastlaneCore::UI unless Fastlane.const_defined?(:UI)
@@ -15,26 +16,19 @@ module Fastlane
       MINIMUM_NODE_VERSION = "24.14.1"
       TIMEOUT_SECONDS = 3 * 60
       NODE_CHECK_TIMEOUT_SECONDS = 30
-      REPORTED_STATUSES = %w[pending success]
 
       # The `changes` to add to the deployment report, or nil to report it
       # without them. Invalid options fail the lane; anything that goes wrong
       # while collecting is a warning.
       # Params :
       # +params+:: The action's options
-      # +report+:: The report's validated status, environment, service,
-      #            repository, pull request number and workspace
+      # +report+:: The report's validated environment, service, repository,
+      #            pull request number and workspace
       def self.collect(params, report)
         mode = mode(params)
         return nil if mode == "none"
 
         version = ci_sdk_version(params)
-        # Changes count on the first `success` report or an earlier one.
-        unless REPORTED_STATUSES.include?(report[:status])
-          UI.message("🐺 A `#{report[:status]}` report sends no changes.")
-          return nil
-        end
-
         flags = flags(mode, params, report)
         return nil if flags.nil?
 
