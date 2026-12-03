@@ -205,6 +205,18 @@ module Fastlane
         return present?(event_id) ? "#{message} (Event ID: #{event_id})" : message
       end
 
+      # Whether the API refused the report because of its `changes`.
+      def self.changes_refused?(response)
+        error = report_error(response)
+        return false if error.nil?
+
+        data = error['data']
+        field_errors = data.kind_of?(Hash) ? data.dig('zodError', 'fieldErrors') : nil
+        return true if field_errors.kind_of?(Hash) && field_errors.key?('changes')
+
+        return error['message'].to_s.match?(/\bchanges\b/)
+      end
+
       # Reports a deployment status to QA Wolf, which evaluates the workspace's
       # triggers and starts runs asynchronously.
       # Params :
@@ -229,7 +241,7 @@ module Fastlane
         rescue StandardError
           error_response = "Internal server error"
         end
-        if options[:changes] && e.response && e.http_code == 400
+        if options[:changes] && e.response && e.http_code == 400 && changes_refused?(e.response)
           UI.important("🐺 QA Wolf refused the deployment report (#{error_response}), so it is sent again without its changes.")
           return report_deployment(qawolf_api_key, qawolf_base_url, options.merge(changes: nil))
         end

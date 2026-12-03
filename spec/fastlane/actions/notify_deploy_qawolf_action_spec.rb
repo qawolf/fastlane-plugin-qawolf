@@ -433,7 +433,7 @@ describe Fastlane::Actions::NotifyDeployQawolfAction do
       before do
         allow(Fastlane::Helper::DeploymentChanges).to receive(:collect).and_return(changes)
         stub_request(:post, report_url)
-          .to_return({ status: 400, body: { error: { json: { message: "Invalid input" } } }.to_json },
+          .to_return({ status: 400, body: { error: { json: { message: "Too big at \"changes.items\"", data: { zodError: { fieldErrors: { changes: ["Too big"] } } } } } }.to_json },
                      { status: 200, body: { result: { data: { json: { deployment: deployment } } } }.to_json })
       end
 
@@ -460,6 +460,23 @@ describe Fastlane::Actions::NotifyDeployQawolfAction do
 
       it "fails without sending it again" do
         expect { described_class.run(params.merge(changes: "since-last-deploy")) }.to raise_error(FastlaneCore::Interface::FastlaneError, /Unauthorized/)
+      end
+    end
+
+    context "when QA Wolf refuses the report with its changes because of something else in it" do
+      before do
+        allow(Fastlane::Helper::DeploymentChanges).to receive(:collect).and_return(changes)
+        stub_request(:post, report_url).to_return(status: 400, body: { error: { json: { message: "The environment needs a deployTarget." } } }.to_json)
+      end
+
+      it "fails with the refusal" do
+        expect { described_class.run(params.merge(changes: "since-last-deploy")) }.to raise_error(FastlaneCore::Interface::FastlaneError, /deployTarget/)
+      end
+
+      it "doesn't send it again" do
+        described_class.run(params.merge(changes: "since-last-deploy"))
+      rescue FastlaneCore::Interface::FastlaneError
+        expect(reported_inputs.length).to eq(1)
       end
     end
 
