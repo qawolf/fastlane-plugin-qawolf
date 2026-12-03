@@ -1,6 +1,7 @@
 require 'fastlane/action'
 require 'fastlane_core'
 require 'securerandom'
+require_relative '../helper/deployment_changes'
 require_relative '../helper/qawolf_helper'
 
 module Fastlane
@@ -32,8 +33,6 @@ module Fastlane
         qawolf_api_key = params[:qawolf_api_key] # Required
         qawolf_base_url = params[:qawolf_base_url]
 
-        UI.message("🐺 Reporting the deployment to QA Wolf...")
-
         builds = builds(params)
         options = {
           branch: presence(params[:branch]),
@@ -52,6 +51,10 @@ module Fastlane
           status: status(params),
           workspace_id: workspace_id(params)
         }
+        # Collected last, so a lane with an invalid option fails before running Node.
+        options = options.merge(changes: Helper::DeploymentChanges.collect(params, options))
+
+        UI.message("🐺 Reporting the deployment to QA Wolf...")
 
         deployment = Helper::QawolfHelper.report_deployment(qawolf_api_key, qawolf_base_url, options)
 
@@ -330,6 +333,7 @@ module Fastlane
                                        description: "IDs of the builds this deployment ships, at most 20. Runs it starts install them. Defaults to every build `upload_build_to_qawolf` uploaded earlier in the lane. Pass [] to ship none",
                                        optional: true,
                                        type: Array),
+          *Helper::DeploymentChanges.available_options,
           FastlaneCore::ConfigItem.new(key: :executable_filename,
                                        env_name: "QAWOLF_EXECUTABLE_FILENAME",
                                        description: "The filename of the executable to use in QA Wolf. Set by the legacy `upload_to_qawolf` action. Required unless the deployment ships builds",
