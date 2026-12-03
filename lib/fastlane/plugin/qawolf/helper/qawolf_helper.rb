@@ -146,6 +146,7 @@ module Fastlane
 
         input = {
           'builds' => options[:builds],
+          'changes' => options[:changes],
           'deployTarget' => options[:deploy_target],
           'environment' => options[:environment] ? { 'name' => options[:environment] } : nil,
           'environmentVariables' => options[:environment_variables],
@@ -227,6 +228,10 @@ module Fastlane
           error_response = report_error_message(e.response)
         rescue StandardError
           error_response = "Internal server error"
+        end
+        if options[:changes] && e.response && e.http_code == 400
+          UI.important("🐺 QA Wolf refused the deployment report (#{error_response}), so it is sent again without its changes.")
+          return report_deployment(qawolf_api_key, qawolf_base_url, options.merge(changes: nil))
         end
         UI.user_error!("🐺 QA Wolf refused the deployment report: #{error_response}")
       rescue StandardError => e
