@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.4.0
+
+### Added
+
+- `notify_deploy_qawolf` takes `changes`, to send what the deployment changed
+  so QA Wolf can choose flows without reading your repository:
+  `since-last-deploy` sends the commits since the last deployment QA Wolf saw
+  to the environment, and `pull-request` sends the pull request the build is
+  for. The QA Wolf CI SDK (`@qawolf/ci-sdk` 3.13.0) collects them, run with
+  `npx`, so the runner needs Node.js 24.14.1 or later. `github_token`,
+  `pull_request_title`, `pull_request_description` and `pull_request_base`
+  tell it where to read the pull request from, and `ci_sdk_version` overrides
+  the CI SDK version. Defaults to `none`, so lanes that don't set it report
+  exactly as before. Collecting never fails the lane: anything that goes wrong
+  is a warning, and the deployment is reported without changes.
+
 ## 1.3.1
 
 ### Changed
