@@ -391,4 +391,105 @@ describe Fastlane::Actions::NotifyDeployQawolfAction do
       end
     end
   end
+
+  describe "changes" do
+    let(:changes) { { "items" => [{ "kind" => "commit", "title" => "Fix the login button", "sha" => "abc123" }] } }
+
+    def reported_inputs
+      WebMock::RequestRegistry.instance.requested_signatures.hash.keys.map { |request| JSON.parse(request.body)["json"] }
+    end
+
+    it "collects nothing by default" do
+      allow(Fastlane::Helper::DeploymentChanges).to receive(:run_command)
+      described_class.run(params)
+      expect(Fastlane::Helper::DeploymentChanges).not_to have_received(:run_command)
+    end
+
+    it "sends the collected changes with the report" do
+      allow(Fastlane::Helper::DeploymentChanges).to receive(:collect).and_return(changes)
+      described_class.run(params.merge(changes: "since-last-deploy"))
+      expect(reported_input["changes"]).to eq(changes)
+    end
+
+    it "collects with the report's own environment, service, repository and request number" do
+      allow(Fastlane::Helper::DeploymentChanges).to receive(:collect).and_return(nil)
+      described_class.run(params.merge(changes: "pull-request", service: "ios", repository: "my-org/my-app", merge_request_number: 42))
+      expected = hash_including(environment: "Staging", service: "ios", repository: "my-org/my-app", pull_request_number: 42, workspace_id: "workspace_id")
+      expect(Fastlane::Helper::DeploymentChanges).to have_received(:collect).with(hash_including(changes: "pull-request"), expected)
+    end
+
+    it "reports without changes when none were collected" do
+      allow(Fastlane::Helper::DeploymentChanges).to receive(:collect).and_return(nil)
+      described_class.run(params.merge(changes: "since-last-deploy"))
+      expect(reported_input).not_to have_key("changes")
+    end
+
+    it "fails on an unknown mode" do
+      expect { described_class.run(params.merge(changes: "everything")) }.to raise_error(FastlaneCore::Interface::FastlaneError, /`changes` must be one of/)
+    end
+
+    it "fails on another invalid option before collecting" do
+      allow(Fastlane::Helper::DeploymentChanges).to receive(:run_command)
+      expect { described_class.run(params.merge(changes: "since-last-deploy", status: "deployed")) }.to raise_error(FastlaneCore::Interface::FastlaneError, /status/)
+    end
+
+    context "when QA Wolf refuses the report with its changes" do
+      before do
+        allow(Fastlane::Helper::DeploymentChanges).to receive(:collect).and_return(changes)
+        stub_request(:post, report_url)
+          .to_return({ status: 400, body: { error: { json: { message: "Too big at \"changes.items\"", data: { zodError: { fieldErrors: { changes: ["Too big"] } } } } } }.to_json },
+                     { status: 200, body: { result: { data: { json: { deployment: deployment } } } }.to_json })
+      end
+
+      it "sends it again without them" do
+        described_class.run(params.merge(changes: "since-last-deploy"))
+        expect(reported_inputs.map { |input| input.key?("changes") }).to eq([true, false])
+      end
+
+      it "keeps the deployment's identity" do
+        described_class.run(params.merge(changes: "since-last-deploy"))
+        expect(reported_inputs.map { |input| input["providerDeploymentId"] }.uniq).to eq(["provider_deployment_id"])
+      end
+
+      it "returns the deployment" do
+        expect(described_class.run(params.merge(changes: "since-last-deploy"))).to eq("deployment_id")
+      end
+    end
+
+    context "when QA Wolf refuses the report with its changes for another reason" do
+      before do
+        allow(Fastlane::Helper::DeploymentChanges).to receive(:collect).and_return(changes)
+        stub_request(:post, report_url).to_return(status: 401, body: { error: { json: { message: "Unauthorized" } } }.to_json)
+      end
+
+      it "fails without sending it again" do
+        expect { described_class.run(params.merge(changes: "since-last-deploy")) }.to raise_error(FastlaneCore::Interface::FastlaneError, /Unauthorized/)
+      end
+    end
+
+    context "when QA Wolf refuses the report with its changes because of something else in it" do
+      before do
+        allow(Fastlane::Helper::DeploymentChanges).to receive(:collect).and_return(changes)
+        stub_request(:post, report_url).to_return(status: 400, body: { error: { json: { message: "The environment needs a deployTarget." } } }.to_json)
+      end
+
+      it "fails with the refusal" do
+        expect { described_class.run(params.merge(changes: "since-last-deploy")) }.to raise_error(FastlaneCore::Interface::FastlaneError, /deployTarget/)
+      end
+
+      it "doesn't send it again" do
+        described_class.run(params.merge(changes: "since-last-deploy"))
+      rescue FastlaneCore::Interface::FastlaneError
+        expect(reported_inputs.length).to eq(1)
+      end
+    end
+
+    context "when QA Wolf refuses a report without changes" do
+      before { stub_request(:post, report_url).to_return(status: 400, body: { error: { json: { message: "Invalid input" } } }.to_json) }
+
+      it "fails without sending it again" do
+        expect { described_class.run(params) }.to raise_error(FastlaneCore::Interface::FastlaneError, /Invalid input/)
+      end
+    end
+  end
 end
