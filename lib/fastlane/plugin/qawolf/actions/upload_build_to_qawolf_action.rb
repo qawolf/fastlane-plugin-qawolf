@@ -60,7 +60,11 @@ module Fastlane
       # QA Wolf stores a build under its file name, which must be one path
       # segment of letters, digits, dots, dashes and underscores.
       def self.upload_file_name(file_path)
-        UI.user_error!("🐺 `file_path` is required, unless gym or gradle built the app earlier in the lane.") unless presence(file_path)
+        unless presence(file_path)
+          # gym's Mac output is not a .zip of the .app, so a Mac lane has no default.
+          UI.user_error!("🐺 `file_path` is required in a Mac lane: the .zip of the .app.") if Actions.lane_context[SharedValues::PLATFORM_NAME] == :mac
+          UI.user_error!("🐺 `file_path` is required, unless gym or gradle built the app earlier in the lane.")
+        end
         UI.user_error!("🐺 No file found at '#{file_path}'.") unless File.file?(file_path)
         UI.user_error!("🐺 The file at '#{file_path}' isn't readable.") unless File.readable?(file_path)
 
@@ -185,7 +189,7 @@ module Fastlane
                                        optional: true,
                                        type: String),
           FastlaneCore::ConfigItem.new(key: :file_path,
-                                       description: "Path to the .apk, .aab, .ipa, .deb, .rpm or Mac .zip file, at most 1 GB by default. Defaults to the file gym or gradle built earlier in the lane",
+                                       description: "Path to the .apk, .aab, .ipa, .deb, .rpm or Mac .zip file, at most 1 GB by default. Defaults to the file gym or gradle built earlier in the lane; a Mac lane always needs it",
                                        optional: true,
                                        type: String),
           # Read from QAWOLF_ENVIRONMENT in `run`, so an explicit
