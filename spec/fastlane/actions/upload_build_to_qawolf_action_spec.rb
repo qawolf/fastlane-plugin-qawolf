@@ -241,6 +241,13 @@ describe Fastlane::Actions::UploadBuildToQawolfAction do
       end
     end
 
+    context "with no file_path in a Mac lane" do
+      it "asks for the .zip of the .app" do
+        Fastlane::Actions.lane_context[Fastlane::Actions::SharedValues::PLATFORM_NAME] = :mac
+        expect { described_class.run(params.merge(file_path: nil)) }.to raise_error(FastlaneCore::Interface::FastlaneError, /required in a Mac lane/)
+      end
+    end
+
     describe "checks before uploading" do
       # Each case's overrides are built inside the example, where it can write files.
       {

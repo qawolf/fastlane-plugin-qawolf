@@ -191,7 +191,7 @@ Upload before you notify: `notify_deploy_qawolf` can't create a preview environm
 | --- | --- | --- |
 | `qawolf_api_key` | yes | Your QA Wolf API key. Also read from `QAWOLF_API_KEY`. |
 | `workspace_id` | no | The workspace to upload into. Also read from `QAWOLF_WORKSPACE_ID`. Required with an organization or user API key. A team API key needs none. |
-| `file_path` | no | The `.apk`, `.aab` or `.ipa` file, a Linux Electron `.deb` or `.rpm`, or a Mac `.zip` of the `.app`, at most 1 GB by default. Defaults to the file gym or gradle built earlier in the lane. Spaces in its name become dashes. |
+| `file_path` | no | The `.apk`, `.aab` or `.ipa` file, a Linux Electron `.deb` or `.rpm`, or a Mac `.zip` of the `.app`, at most 1 GB by default. Defaults to the file gym or gradle built earlier in the lane, except in a `platform :mac` lane, which always needs `file_path`. Spaces in its name become dashes. To zip a `.app` yourself, use `ditto -c -k --keepParent MyApp.app MyApp.zip` (or `zip -ry`): a plain `zip -r` breaks the symlinks in the `.app` and its code signature. |
 | `environment` | no | The name or alias of the environment whose runs install the build from now on. Defaults to `QAWOLF_ENVIRONMENT`. **A value that matches no environment creates one.** |
 | `environment_id` | no | The ID of an existing environment, instead of `environment`. |
 | `ephemeral_environment` | no | When `environment` names no environment yet, create it as a preview environment. |
