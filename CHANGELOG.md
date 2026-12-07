@@ -5,8 +5,7 @@
 ### Added
 
 - `upload_build_to_qawolf` uploads Mac builds, a `.zip` of the `.app`, such as
-  electron-builder's `-mac.zip`. Desktop builds must be turned on for the
-  workspace.
+  electron-builder's `-mac.zip`.
 - `upload_build_to_qawolf` and `notify_deploy_qawolf` run in `platform :mac`
   lanes.
 
@@ -39,7 +38,7 @@
 ### Added
 
 - `upload_build_to_qawolf` uploads Linux Electron builds, `.deb` and `.rpm`
-  files. Desktop builds must be turned on for the workspace.
+  files.
 
 ## 1.2.0
 
@@ -53,7 +52,7 @@
   `base_environment` create a pull request's preview environment on the first
   upload. The action returns the build, sets `QAWOLF_BUILD_ID` in `ENV` and
   the lane context, and collects every upload in the lane in
-  `QAWOLF_BUILD_IDS`. Builds must be turned on for the workspace.
+  `QAWOLF_BUILD_IDS`.
 - `notify_deploy_qawolf` takes `builds`, which defaults to the builds uploaded
   earlier in the lane. The runs the deployment starts install them.
 

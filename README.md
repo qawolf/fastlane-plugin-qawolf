@@ -185,8 +185,6 @@ Upload before you notify: `notify_deploy_qawolf` can't create a preview environm
 2. **Flows:** launch with `launch({ app: { id } })`, where `id` is the Android package name or the iOS bundle id. Drop `path` and `env`. A bare `launch()` ignores builds: it reads `RUN_INPUT_PATH`, then opens the app already on the device.
 3. **Variables:** remove `RUN_INPUT_PATH` and per-app variables from the environment in QA Wolf.
 
-Builds must be turned on for your workspace. Until they are, the upload fails with "Builds are not enabled for this workspace." Ask your QA Wolf representative.
-
 ## `upload_build_to_qawolf` options
 
 | Option | Required | Description |
