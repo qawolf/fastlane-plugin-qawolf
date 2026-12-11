@@ -75,6 +75,7 @@
 #import <pthread.h>
 #import <stdlib.h>
 #import <string.h>
+#import <time.h>
 
 // Best-effort guess at NWPath.Status's raw discriminant for .unsatisfied
 // (Swift's automatic case-ordinal assignment for a plain enum: satisfied=0,
@@ -840,109 +841,64 @@ static void QAWFireSCCallbacks(void) {
 
 #pragma mark - Install
 
-// Logs a hook's install result uniformly and, critically, flags a non-zero
-// rebind_symbols rc with the same "WARNING" prefix the dlsym-not-found path
-// already uses — previously rc was interpolated into a plain info-level log
-// line, easy to miss when grepping device logs for actual problems. A
-// non-zero rc here is safe (fishhook's prepend_rebindings fails, if at all,
-// before touching any binding table, so the hook is simply never installed
-// rather than partially installed), but is still worth surfacing loudly:
-// it means the underlying override for that symbol did not go live.
-static void QAWLogHookInstallResult(const char *label, int rc, void *original) {
-    if (rc != 0) {
-        NSLog(@"QAWolf:netoffline: WARNING %s hook install FAILED (rebind_symbols rc=%d) — override NOT installed", label, rc);
-    } else {
-        NSLog(@"QAWolf:netoffline: %s hook installed (rebind_symbols rc=%d, original=%p)", label, rc, original);
+typedef struct {
+    const char *symbolName;
+    const char *label;
+    void *replacement;
+    void **original;
+} QAWNetworkOfflineHook;
+
+// "Bound" means that the app has an import slot for the symbol and the slot now points to our
+// function. A hook that is not bound never runs, so the log says which one it is.
+static void QAWLogBoundHooks(const QAWNetworkOfflineHook *hooks, size_t hookCount, size_t configuredHookCount, double installMilliseconds) {
+    size_t boundHookCount = 0;
+    for (size_t i = 0; i < hookCount; i++) {
+        struct bound_slot_counts slots = rebound_slot_counts(hooks[i].symbolName);
+        size_t boundSlotCount = slots.by_name + slots.by_address;
+        if (boundSlotCount == 0) {
+            NSLog(@"QAWolf:netoffline: %s hook NOT bound at launch: no app import slot was patched", hooks[i].label);
+            continue;
+        }
+        boundHookCount++;
+        NSLog(@"QAWolf:netoffline: %s hook bound in %zu slot(s) (%zu by name, %zu by address), original=%p",
+              hooks[i].label, boundSlotCount, slots.by_name, slots.by_address, *hooks[i].original);
     }
+    NSLog(@"QAWolf:netoffline: %zu of %zu hooks bound at launch, install took %.1f ms", boundHookCount, configuredHookCount, installMilliseconds);
+}
+
+// All hooks go to fishhook in one call: each rebind call walks every loaded image.
+// `configuredHookCount` is the size of the whole table, so the total in the log also counts
+// the hooks that were left out.
+static void QAWInstallNetworkOfflineHooks(const QAWNetworkOfflineHook *hooks, size_t hookCount, size_t configuredHookCount) {
+    QAWNetworkOfflineHook resolvableHooks[hookCount];
+    struct rebinding rebindings[hookCount];
+    size_t resolvableCount = 0;
+    for (size_t i = 0; i < hookCount; i++) {
+        if (dlsym(RTLD_DEFAULT, hooks[i].symbolName) == NULL) {
+            NSLog(@"QAWolf:netoffline: WARNING %s symbol not found — hook NOT installed (iOS ABI may have changed)", hooks[i].label);
+            continue;
+        }
+        resolvableHooks[resolvableCount] = hooks[i];
+        rebindings[resolvableCount] = (struct rebinding){ .name = hooks[i].symbolName, .replacement = hooks[i].replacement, .replaced = hooks[i].original };
+        resolvableCount++;
+    }
+    if (resolvableCount == 0) {
+        NSLog(@"QAWolf:netoffline: 0 of %zu hooks bound at launch: no hooked symbol was found", configuredHookCount);
+        return;
+    }
+
+    uint64_t installStart = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    int rc = rebind_symbols_also_by_address(rebindings, resolvableCount);
+    double installMilliseconds = (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - installStart) / 1e6;
+    if (rc != 0) {
+        NSLog(@"QAWolf:netoffline: WARNING hook install FAILED (rebind rc=%d) — no override installed", rc);
+        return;
+    }
+    QAWLogBoundHooks(resolvableHooks, resolvableCount, configuredHookCount, installMilliseconds);
 }
 
 __attribute__((constructor))
 static void QAWolfNetworkOfflineInit(void) {
-    if (dlsym(RTLD_DEFAULT, "nw_path_get_status")) {
-        int rc = rebind_single_symbol("nw_path_get_status", (void *)my_nw_path_get_status, (void **)&original_nw_path_get_status);
-        QAWLogHookInstallResult("nw_path_get_status", rc, original_nw_path_get_status);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING nw_path_get_status symbol not found — status override NOT installed (iOS ABI may have changed)");
-    }
-
-    if (dlsym(RTLD_DEFAULT, "nw_path_uses_interface_type")) {
-        int rc = rebind_single_symbol("nw_path_uses_interface_type", (void *)my_nw_path_uses_interface_type, (void **)&original_nw_path_uses_interface_type);
-        QAWLogHookInstallResult("nw_path_uses_interface_type", rc, original_nw_path_uses_interface_type);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING nw_path_uses_interface_type symbol not found — interface override NOT installed (iOS ABI may have changed)");
-    }
-
-    if (dlsym(RTLD_DEFAULT, "nw_path_monitor_set_update_handler")) {
-        int rc = rebind_single_symbol("nw_path_monitor_set_update_handler", (void *)my_nw_path_monitor_set_update_handler, (void **)&original_nw_path_monitor_set_update_handler);
-        QAWLogHookInstallResult("nw_path_monitor_set_update_handler", rc, original_nw_path_monitor_set_update_handler);
-        int rcq = rebind_single_symbol("nw_path_monitor_set_queue", (void *)my_nw_path_monitor_set_queue, (void **)&original_nw_path_monitor_set_queue);
-        QAWLogHookInstallResult("nw_path_monitor_set_queue", rcq, original_nw_path_monitor_set_queue);
-        int rcc = rebind_single_symbol("nw_path_monitor_cancel", (void *)my_nw_path_monitor_cancel, (void **)&original_nw_path_monitor_cancel);
-        QAWLogHookInstallResult("nw_path_monitor_cancel", rcc, original_nw_path_monitor_cancel);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING nw_path_monitor_set_update_handler symbol not found — C path-monitor delivery NOT installed (iOS ABI may have changed)");
-    }
-
-    if (dlsym(RTLD_DEFAULT, "SCNetworkReachabilitySetCallback")) {
-        int rc = rebind_single_symbol("SCNetworkReachabilitySetCallback", (void *)my_SCNetworkReachabilitySetCallback, (void **)&original_SCNetworkReachabilitySetCallback);
-        QAWLogHookInstallResult("SCNetworkReachabilitySetCallback", rc, original_SCNetworkReachabilitySetCallback);
-        int rcq = rebind_single_symbol("SCNetworkReachabilitySetDispatchQueue", (void *)my_SCNetworkReachabilitySetDispatchQueue, (void **)&original_SCNetworkReachabilitySetDispatchQueue);
-        QAWLogHookInstallResult("SCNetworkReachabilitySetDispatchQueue", rcq, original_SCNetworkReachabilitySetDispatchQueue);
-        int rcs = rebind_single_symbol("SCNetworkReachabilityScheduleWithRunLoop", (void *)my_SCNetworkReachabilityScheduleWithRunLoop, (void **)&original_SCNetworkReachabilityScheduleWithRunLoop);
-        QAWLogHookInstallResult("SCNetworkReachabilityScheduleWithRunLoop", rcs, original_SCNetworkReachabilityScheduleWithRunLoop);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING SCNetworkReachabilitySetCallback symbol not found — reachability callback delivery NOT installed (iOS ABI may have changed)");
-    }
-
-    if (dlsym(RTLD_DEFAULT, "SCNetworkReachabilityGetFlags")) {
-        int rc = rebind_single_symbol("SCNetworkReachabilityGetFlags", (void *)my_SCNetworkReachabilityGetFlags, (void **)&original_SCNetworkReachabilityGetFlags);
-        QAWLogHookInstallResult("SCNetworkReachabilityGetFlags", rc, original_SCNetworkReachabilityGetFlags);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING SCNetworkReachabilityGetFlags symbol not found — status override NOT installed (iOS ABI may have changed)");
-    }
-
-    if (dlsym(RTLD_DEFAULT, "$s7Network6NWPathV6statusAC6StatusOvg")) {
-        int rc = rebind_single_symbol("$s7Network6NWPathV6statusAC6StatusOvg", (void *)my_swift_NWPath_status_getter, (void **)&original_swift_NWPath_status_getter);
-        QAWLogHookInstallResult("SWIFT-ABI[NWPath.status.getter]", rc, original_swift_NWPath_status_getter);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING NWPath.status.getter Swift symbol not resolvable via dlsym — status override NOT installed (iOS ABI may have changed)");
-    }
-
-    if (dlsym(RTLD_DEFAULT, "$s7Network6NWPathV11isExpensiveSbvg")) {
-        int rc = rebind_single_symbol("$s7Network6NWPathV11isExpensiveSbvg", (void *)my_swift_NWPath_isExpensive_getter, (void **)&original_swift_NWPath_isExpensive_getter);
-        QAWLogHookInstallResult("SWIFT-ABI[NWPath.isExpensive.getter]", rc, original_swift_NWPath_isExpensive_getter);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING NWPath.isExpensive.getter Swift symbol not resolvable via dlsym — override NOT installed (iOS ABI may have changed)");
-    }
-
-    if (dlsym(RTLD_DEFAULT, "$s7Network6NWPathV13isConstrainedSbvg")) {
-        int rc = rebind_single_symbol("$s7Network6NWPathV13isConstrainedSbvg", (void *)my_swift_NWPath_isConstrained_getter, (void **)&original_swift_NWPath_isConstrained_getter);
-        QAWLogHookInstallResult("SWIFT-ABI[NWPath.isConstrained.getter]", rc, original_swift_NWPath_isConstrained_getter);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING NWPath.isConstrained.getter Swift symbol not resolvable via dlsym — override NOT installed (iOS ABI may have changed)");
-    }
-
-    if (dlsym(RTLD_DEFAULT, "$s7Network6NWPathV17usesInterfaceTypeySbAA11NWInterfaceV0dE0OF")) {
-        int rc = rebind_single_symbol("$s7Network6NWPathV17usesInterfaceTypeySbAA11NWInterfaceV0dE0OF", (void *)my_swift_NWPath_usesInterfaceType, (void **)&original_swift_NWPath_usesInterfaceType);
-        QAWLogHookInstallResult("SWIFT-ABI[NWPath.usesInterfaceType]", rc, original_swift_NWPath_usesInterfaceType);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING NWPath.usesInterfaceType Swift symbol not resolvable via dlsym — override NOT installed (iOS ABI may have changed)");
-    }
-
-    if (dlsym(RTLD_DEFAULT, "$s7Network13NWPathMonitorC17pathUpdateHandleryAA0B0VcSgvs")) {
-        int rc = rebind_single_symbol("$s7Network13NWPathMonitorC17pathUpdateHandleryAA0B0VcSgvs", (void *)my_swift_NWPathMonitor_setHandler, (void **)&original_swift_NWPathMonitor_setHandler);
-        QAWLogHookInstallResult("SWIFT-ABI[NWPathMonitor.pathUpdateHandler.setter]", rc, original_swift_NWPathMonitor_setHandler);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING NWPathMonitor.pathUpdateHandler.setter not resolvable via dlsym — synthetic updates NOT installed (iOS ABI may have changed)");
-    }
-
-    if (dlsym(RTLD_DEFAULT, "$s7Network13NWPathMonitorC5start5queueySo012OS_dispatch_E0C_tF")) {
-        int rc = rebind_single_symbol("$s7Network13NWPathMonitorC5start5queueySo012OS_dispatch_E0C_tF", (void *)my_swift_NWPathMonitor_start, (void **)&original_swift_NWPathMonitor_start);
-        QAWLogHookInstallResult("SWIFT-ABI[NWPathMonitor.start(queue:)]", rc, original_swift_NWPathMonitor_start);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING NWPathMonitor.start(queue:) not resolvable via dlsym — synthetic updates NOT installed (iOS ABI may have changed)");
-    }
-
     // Resolve Swift's empty-array singleton so availableInterfaces can return [].
     const char *qawEmptyArrayNames[] = {"_swiftEmptyArrayStorage", "swiftEmptyArrayStorage", "__swift_EmptyArrayStorage"};
     for (size_t i = 0; i < sizeof(qawEmptyArrayNames)/sizeof(qawEmptyArrayNames[0]); i++) {
@@ -955,12 +911,30 @@ static void QAWolfNetworkOfflineInit(void) {
     }
     if (!gQAWEmptyArrayValue) {
         NSLog(@"QAWolf:netoffline: WARNING empty-array singleton not resolved — availableInterfaces override disabled");
-    } else if (dlsym(RTLD_DEFAULT, "$s7Network6NWPathV19availableInterfacesSayAA11NWInterfaceVGvg")) {
-        int rc = rebind_single_symbol("$s7Network6NWPathV19availableInterfacesSayAA11NWInterfaceVGvg", (void *)my_swift_NWPath_availableInterfaces, (void **)&original_swift_NWPath_availableInterfaces);
-        QAWLogHookInstallResult("SWIFT-ABI[NWPath.availableInterfaces.getter]", rc, original_swift_NWPath_availableInterfaces);
-    } else {
-        NSLog(@"QAWolf:netoffline: WARNING NWPath.availableInterfaces.getter Swift symbol not resolvable via dlsym — override NOT installed (iOS ABI may have changed)");
     }
+
+    QAWNetworkOfflineHook hooks[] = {
+        { "nw_path_get_status", "nw_path_get_status", (void *)my_nw_path_get_status, (void **)&original_nw_path_get_status },
+        { "nw_path_uses_interface_type", "nw_path_uses_interface_type", (void *)my_nw_path_uses_interface_type, (void **)&original_nw_path_uses_interface_type },
+        { "nw_path_monitor_set_update_handler", "nw_path_monitor_set_update_handler", (void *)my_nw_path_monitor_set_update_handler, (void **)&original_nw_path_monitor_set_update_handler },
+        { "nw_path_monitor_set_queue", "nw_path_monitor_set_queue", (void *)my_nw_path_monitor_set_queue, (void **)&original_nw_path_monitor_set_queue },
+        { "nw_path_monitor_cancel", "nw_path_monitor_cancel", (void *)my_nw_path_monitor_cancel, (void **)&original_nw_path_monitor_cancel },
+        { "SCNetworkReachabilitySetCallback", "SCNetworkReachabilitySetCallback", (void *)my_SCNetworkReachabilitySetCallback, (void **)&original_SCNetworkReachabilitySetCallback },
+        { "SCNetworkReachabilitySetDispatchQueue", "SCNetworkReachabilitySetDispatchQueue", (void *)my_SCNetworkReachabilitySetDispatchQueue, (void **)&original_SCNetworkReachabilitySetDispatchQueue },
+        { "SCNetworkReachabilityScheduleWithRunLoop", "SCNetworkReachabilityScheduleWithRunLoop", (void *)my_SCNetworkReachabilityScheduleWithRunLoop, (void **)&original_SCNetworkReachabilityScheduleWithRunLoop },
+        { "SCNetworkReachabilityGetFlags", "SCNetworkReachabilityGetFlags", (void *)my_SCNetworkReachabilityGetFlags, (void **)&original_SCNetworkReachabilityGetFlags },
+        { "$s7Network6NWPathV6statusAC6StatusOvg", "SWIFT-ABI[NWPath.status.getter]", (void *)my_swift_NWPath_status_getter, (void **)&original_swift_NWPath_status_getter },
+        { "$s7Network6NWPathV11isExpensiveSbvg", "SWIFT-ABI[NWPath.isExpensive.getter]", (void *)my_swift_NWPath_isExpensive_getter, (void **)&original_swift_NWPath_isExpensive_getter },
+        { "$s7Network6NWPathV13isConstrainedSbvg", "SWIFT-ABI[NWPath.isConstrained.getter]", (void *)my_swift_NWPath_isConstrained_getter, (void **)&original_swift_NWPath_isConstrained_getter },
+        { "$s7Network6NWPathV17usesInterfaceTypeySbAA11NWInterfaceV0dE0OF", "SWIFT-ABI[NWPath.usesInterfaceType]", (void *)my_swift_NWPath_usesInterfaceType, (void **)&original_swift_NWPath_usesInterfaceType },
+        { "$s7Network13NWPathMonitorC17pathUpdateHandleryAA0B0VcSgvs", "SWIFT-ABI[NWPathMonitor.pathUpdateHandler.setter]", (void *)my_swift_NWPathMonitor_setHandler, (void **)&original_swift_NWPathMonitor_setHandler },
+        { "$s7Network13NWPathMonitorC5start5queueySo012OS_dispatch_E0C_tF", "SWIFT-ABI[NWPathMonitor.start(queue:)]", (void *)my_swift_NWPathMonitor_start, (void **)&original_swift_NWPathMonitor_start },
+        // Last on purpose: it is left out when the empty-array singleton is missing.
+        { "$s7Network6NWPathV19availableInterfacesSayAA11NWInterfaceVGvg", "SWIFT-ABI[NWPath.availableInterfaces.getter]", (void *)my_swift_NWPath_availableInterfaces, (void **)&original_swift_NWPath_availableInterfaces },
+    };
+    size_t hookCount = sizeof(hooks) / sizeof(hooks[0]);
+    bool canReturnEmptyInterfaces = gQAWEmptyArrayValue != NULL;
+    QAWInstallNetworkOfflineHooks(hooks, canReturnEmptyInterfaces ? hookCount : hookCount - 1, hookCount);
 
     QAWResolveSyntheticOnce();
     [[QAWNetworkOfflineController shared] start];
