@@ -69,6 +69,30 @@ int rebind_symbols_image(void *header,
                          size_t rebindings_nel);
 
 /*
+ * QAWolf addition (not part of upstream fishhook): as rebind_symbols, and these rebindings also
+ * replace an import slot that has no symbol name. A release build can strip those names
+ * (`strip -T` removes Swift import names); the slot is then found by the address it holds.
+ * Only in the app's own images (the executable and the libraries it ships, not iOS).
+ * Do not use it for a symbol that a second rebinding also hooks: the second one would not
+ * find the slot, because the slot then holds the first replacement.
+ */
+FISHHOOK_VISIBILITY
+int rebind_symbols_also_by_address(struct rebinding rebindings[], size_t rebindings_nel);
+
+/*
+ * QAWolf addition (not part of upstream fishhook): how many import slots the rebindings of
+ * `name` replaced so far in the app's own images, found by name and found by address. Zero in
+ * total means no call from the app reaches the replacement.
+ */
+struct bound_slot_counts {
+  size_t by_name;
+  size_t by_address;
+};
+
+FISHHOOK_VISIBILITY
+struct bound_slot_counts rebound_slot_counts(const char *name);
+
+/*
  * QAWolf addition (not part of upstream fishhook): convenience wrapper for the common case of
  * rebinding a single symbol. Every hook file in this project was independently redefining this
  * same three-line wrapper around rebind_symbols — centralized here so there's one definition.
