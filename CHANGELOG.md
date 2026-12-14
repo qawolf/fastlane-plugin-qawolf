@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.6.0
+
+### Added
+
+- `upload_build_to_qawolf` uploads Linux Electron builds as an `.AppImage`,
+  next to `.deb` and `.rpm`.
+
 ## 1.5.0
 
 ### Added
